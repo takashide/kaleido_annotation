@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}ユーザー管理 – COCO Annotator{% endblock %}
+{% block content %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>ユーザー管理</h2>
+    <button onclick="document.getElementById('addUserForm').classList.toggle('hidden')">+ 追加</button>
+  </div>
+  <form id="addUserForm" class="inline hidden" method="post" action="{{ url_for('admin_add_user') }}" style="margin-top:12px">
+    <input name="username" placeholder="ユーザー名" required>
+    <input type="password" name="password" placeholder="パスワード" required>
+    <label><input type="checkbox" name="is_admin"> 管理者</label>
+    <button type="submit">追加</button>
+  </form>
+</section>
+
+<section class="card">
+  <table>
+    <thead><tr><th>ID</th><th>ユーザー名</th><th>管理者</th><th>作成日時</th><th></th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td>{{ u.username }}</td>
+        <td>{{ '✓' if u.is_admin else '–' }}</td>
+        <td><small>{{ u.created_at[:19] }}</small></td>
+        <td>
+          <form method="post" action="{{ url_for('admin_delete_user', user_id=u.id) }}" style="display:inline"
+                onsubmit="return confirm('ユーザー「{{ u.username }}」を削除しますか？')">
+            <button class="danger" type="submit">削除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint" style="margin-top:12px">初期パスワード admin/admin は必ず変更してください。（現在: パスワード変更UIは未実装、DB直接更新で対応）</p>
+</section>
+{% endblock %}

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}ONNXモデル – COCO Annotator{% endblock %}
+{% block content %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>ONNXモデル登録</h2>
+    <button onclick="document.getElementById('addModelForm').classList.toggle('hidden')">+ 追加</button>
+  </div>
+  <form id="addModelForm" class="hidden model-form" method="post" action="{{ url_for('add_model') }}" style="margin-top:12px">
+    <div class="grid2">
+      <label>名前 <input name="name" required placeholder="例: YOLOv8n-damage"></label>
+      <label>モデルパス (.onnx) <input name="path" required placeholder="/models/best.onnx"></label>
+      <label>入力サイズ <input name="input_size" type="number" value="640" min="32" step="32"></label>
+      <label>モデル種別
+        <select name="model_type">
+          <option value="auto">auto (自動検出)</option>
+          <option value="yolov8">YOLOv8</option>
+          <option value="yolov5">YOLOv5</option>
+          <option value="nms6">NMS済み (6列)</option>
+        </select>
+      </label>
+      <label>クラス名 (カンマ区切り) <input name="class_names" placeholder="person,car,damage"></label>
+      <label>正規化
+        <select name="normalize">
+          <option value="div255">div255 (YOLO標準)</option>
+          <option value="imagenet">ImageNet</option>
+        </select>
+      </label>
+      <label>conf閾値 <input name="conf_th" type="number" value="0.25" min="0.01" max="0.99" step="0.01"></label>
+      <label>IoU閾値  <input name="iou_th"  type="number" value="0.45" min="0.01" max="0.99" step="0.01"></label>
+    </div>
+    <label style="margin-top:8px"><input type="checkbox" name="use_gpu" checked> GPU使用 (CUDAExecutionProvider)</label>
+    <button type="submit" style="margin-top:12px">登録</button>
+  </form>
+</section>
+
+{% if models %}
+<section class="card">
+  <h2>登録済みモデル</h2>
+  <table>
+    <thead>
+      <tr><th>ID</th><th>名前</th><th>パス</th><th>入力</th><th>種別</th><th>正規化</th><th>conf</th><th>iou</th><th>GPU</th><th>クラス名</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for m in models %}
+      <tr id="model-row-{{ m.id }}">
+        <td>{{ m.id }}</td>
+        <td><b>{{ m.name }}</b></td>
+        <td><small style="word-break:break-all">{{ m.path }}</small></td>
+        <td>{{ m.input_size }}</td>
+        <td>{{ m.model_type }}</td>
+        <td>{{ m.normalize }}</td>
+        <td>{{ m.conf_th }}</td>
+        <td>{{ m.iou_th }}</td>
+        <td>{{ '✓' if m.use_gpu else '–' }}</td>
+        <td><small>{{ m.class_names[:60] }}{% if m.class_names|length > 60 %}…{% endif %}</small></td>
+        <td>
+          <button onclick="showEdit({{ m.id }})">編集</button>
+          <form method="post" action="{{ url_for('delete_model', model_id=m.id) }}" style="display:inline"
+                onsubmit="return confirm('モデル「{{ m.name }}」を削除します。')">
+            <button class="danger" type="submit">削除</button>
+          </form>
+        </td>
+      </tr>
+      <tr id="edit-row-{{ m.id }}" class="hidden">
+        <td colspan="11">
+          <form class="model-form" method="post" action="{{ url_for('edit_model', model_id=m.id) }}">
+            <div class="grid2">
+              <label>名前 <input name="name" value="{{ m.name }}" required></label>
+              <label>パス <input name="path" value="{{ m.path }}" required></label>
+              <label>入力サイズ <input name="input_size" type="number" value="{{ m.input_size }}" min="32" step="32"></label>
+              <label>種別
+                <select name="model_type">
+                  {% for t in ['auto','yolov8','yolov5','nms6'] %}
+                    <option value="{{ t }}" {{ 'selected' if m.model_type == t }}>{{ t }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <label>クラス名 <input name="class_names" value="{{ m.class_names }}"></label>
+              <label>正規化
+                <select name="normalize">
+                  <option value="div255" {{ 'selected' if m.normalize == 'div255' }}>div255</option>
+                  <option value="imagenet" {{ 'selected' if m.normalize == 'imagenet' }}>ImageNet</option>
+                </select>
+              </label>
+              <label>conf <input name="conf_th" type="number" value="{{ m.conf_th }}" min="0.01" max="0.99" step="0.01"></label>
+              <label>IoU  <input name="iou_th"  type="number" value="{{ m.iou_th }}"  min="0.01" max="0.99" step="0.01"></label>
+            </div>
+            <label><input type="checkbox" name="use_gpu" {{ 'checked' if m.use_gpu }}> GPU使用</label>
+            <div class="button-row" style="margin-top:8px">
+              <button type="submit">保存</button>
+              <button type="button" onclick="hideEdit({{ m.id }})">キャンセル</button>
+            </div>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="card">
+  <p class="hint">
+    <b>GPU使用</b>: CUDAExecutionProvider を試みます。CUDA未対応の場合は自動でCPUにフォールバックします。<br>
+    <b>クラス名</b>: 空の場合、プロジェクトのカテゴリ名を自動使用します。<br>
+    <b>モデル種別 auto</b>: 出力テンソルの形状から YOLOv5 / v8 / NMS済み を自動判定します。
+  </p>
+</section>
+
+<script>
+function showEdit(id) { document.getElementById(`edit-row-${id}`).classList.remove('hidden'); }
+function hideEdit(id) { document.getElementById(`edit-row-${id}`).classList.add('hidden'); }
+</script>
+{% endblock %}

@@ -1,0 +1,348 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} – COCO Annotator{% endblock %}
+{% block content %}
+
+{# ── Upload ── #}
+<section class="grid2">
+  <div class="card">
+    <h2>画像アップロード</h2>
+    <form method="post" action="{{ url_for('upload_images', pid=project.id) }}" enctype="multipart/form-data">
+      <input type="file" name="images" multiple accept="image/*" required>
+      <button type="submit">画像を登録</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>動画 → フレーム分割 <small class="hint">(バックグラウンド処理)</small></h2>
+    <form method="post" action="{{ url_for('upload_video', pid=project.id) }}" enctype="multipart/form-data">
+      <input type="file" name="video" accept="video/*" required>
+      <label>抽出間隔(秒) <input type="number" name="interval_sec" value="1.0" min="0.1" step="0.1" style="width:80px"></label>
+      <button type="submit">キューに追加</button>
+    </form>
+  </div>
+</section>
+
+{# ── Import ZIP ── #}
+<section class="card">
+  <div class="section-head">
+    <h2>COCO ZIP インポート</h2>
+    <span class="hint">CVAT / COCO形式の ZIP（annotations/*.json + images/）を取り込みます</span>
+  </div>
+  <form method="post" action="{{ url_for('import_zip', pid=project.id) }}"
+        enctype="multipart/form-data" class="inline" style="margin-top:10px"
+        onsubmit="this.querySelector('button').textContent='インポート中…'; this.querySelector('button').disabled=true;">
+    <input type="file" name="zipfile" accept=".zip" required>
+    <button type="submit">インポート</button>
+  </form>
+  <p class="hint" style="margin-top:6px">
+    対応フォーマット: <code>annotations/instances_default.json</code>（またはtrain/val別）+ <code>images/*.jpg</code><br>
+    カテゴリは名前で既存クラスに自動マッチング。同名がなければ新規作成。
+  </p>
+</section>
+
+{# ── CVAT Backup ── #}
+<section class="card">
+  <div class="section-head">
+    <h2>CVAT バックアップ（タスクバックアップ形式）</h2>
+    <span class="hint">task.json + annotations.json + data/ の ZIP。CVAT に直接 import 可能</span>
+  </div>
+  <div class="inline" style="margin-top:8px">
+    <a class="button" href="{{ url_for('export_cvat_backup', pid=project.id) }}">バックアップ出力</a>
+  </div>
+  <form method="post" action="{{ url_for('import_cvat_backup', pid=project.id) }}"
+        enctype="multipart/form-data" class="inline" style="margin-top:10px"
+        onsubmit="this.querySelector('button').textContent='復元中…'; this.querySelector('button').disabled=true;">
+    <input type="file" name="zipfile" accept=".zip" required>
+    <button type="submit">このプロジェクトに復元</button>
+  </form>
+  <p class="hint" style="margin-top:6px">
+    画像のフレーム順は <code>data/</code> 内のファイル名昇順で解決します（CVAT既定挙動と一致）。<br>
+    クラスは task.json の名前で既存と照合、未登録は色付きで自動追加。
+  </p>
+  <form method="post" action="{{ url_for('fix_orientation', pid=project.id) }}"
+        class="inline" style="margin-top:10px"
+        onsubmit="return confirm('EXIF回転を画像ピクセルに焼き込み、DBの幅×高さを表示後の値に揃えます。CVATから取り込み済みのbboxはこの後で正しく表示されます。実行しますか？');">
+    <button type="submit" style="background:#fb8c00">EXIF回転を修正（既存画像の左下シフト対策）</button>
+  </form>
+</section>
+
+{# ── Categories ── #}
+<section class="card">
+  <h2>クラス管理</h2>
+  <form class="inline" method="post" action="{{ url_for('add_category', pid=project.id) }}">
+    <input name="name" placeholder="クラス名" required>
+    <input type="color" name="color" id="newCatColor" value="#ff5a00">
+    <button type="submit">追加</button>
+  </form>
+  <div class="chips" style="margin-top:10px">
+    {% for c in categories %}
+      <span class="chip" style="border-color:{{ c.color }}">
+        {{ c.id }}: {{ c.name }}
+        <form method="post" action="{{ url_for('delete_category', pid=project.id, cat_id=c.id) }}" style="display:inline"
+              onsubmit="return confirm('クラス「{{ c.name }}」を削除します。このクラスのアノテーションが存在する場合は削除できません。')">
+          <button type="submit" style="background:none;color:#c62828;padding:0 4px;font-size:13px;border:none;cursor:pointer">✕</button>
+        </form>
+      </span>
+    {% endfor %}
+  </div>
+</section>
+
+{# ── Train/Val Split ── #}
+<section class="card">
+  <div class="section-head">
+    <h2>Train / Val 分割</h2>
+    <div class="inline">
+      <span class="badge badge-none">未割当: {{ split_stats.none }}</span>
+      <span class="badge badge-train">train: {{ split_stats.train }}</span>
+      <span class="badge badge-val">val: {{ split_stats.val }}</span>
+      <span class="badge badge-test">test: {{ split_stats.test }}</span>
+    </div>
+  </div>
+  <div class="inline" style="margin-top:10px">
+    <button onclick="randomSplit()">ランダム分割 (val 20%)</button>
+    <button onclick="randomSplitCustom()">比率を指定して分割</button>
+    <button class="danger" onclick="clearSplit()">分割をクリア</button>
+  </div>
+</section>
+
+{# ── Batch Annotate ── #}
+{% if models %}
+<section class="card">
+  <h2>一括自動アノテーション</h2>
+  <div class="inline">
+    <select id="batchModelSelect">
+      {% for m in models %}
+        <option value="{{ m.id }}">{{ m.name }}</option>
+      {% endfor %}
+    </select>
+    <input type="number" id="batchConf" value="0.25" min="0.01" max="0.99" step="0.01" style="width:80px" placeholder="conf">
+    <button onclick="startBatchAnnotate()">全画像に自動注釈</button>
+  </div>
+</section>
+{% endif %}
+
+{# ── Export ── #}
+<section class="card">
+  <div class="section-head">
+    <h2>エクスポート</h2>
+  </div>
+  <div class="aug-panel" style="margin:.2rem 0 .6rem">
+    <strong style="margin-right:.6rem">水増し (ZIPのみ / val除外):</strong>
+    <label><input type="checkbox" id="augHflip" checked> 左右反転</label>
+    <label style="margin-left:.8rem"><input type="checkbox" id="augBright" checked> 明暗 (×0.7 / ×1.3)</label>
+    <label style="margin-left:.8rem"><input type="checkbox" id="augVflip"> 上下反転</label>
+    <small style="color:#888;margin-left:.6rem">※ 上下反転は向きが固定の物体では精度低下の恐れ</small>
+  </div>
+  <div class="inline">
+    <a class="button" href="{{ url_for('export_coco', pid=project.id) }}">全件 COCO JSON</a>
+    <a class="button" href="{{ url_for('export_coco', pid=project.id, only_annotated=1) }}">注釈済み JSON</a>
+    <a class="button" href="{{ url_for('export_coco', pid=project.id, only_annotated=1, split='train') }}">train JSON</a>
+    <a class="button" href="{{ url_for('export_coco', pid=project.id, only_annotated=1, split='val') }}">val JSON</a>
+    <a class="button btn-zip" data-base="{{ url_for('export_zip', pid=project.id) }}">学習用 ZIP (全画像 train扱い)</a>
+    <a class="button btn-zip" data-base="{{ url_for('export_zip', pid=project.id, split='train') }}">train ZIP</a>
+    <a class="button btn-zip" data-base="{{ url_for('export_zip', pid=project.id, split='val') }}">val ZIP</a>
+  </div>
+</section>
+<script>
+(function(){
+  document.querySelectorAll('.btn-zip').forEach(function(a){
+    a.addEventListener('click', function(e){
+      e.preventDefault();
+      var base = a.dataset.base;
+      var p = new URLSearchParams();
+      if (document.getElementById('augHflip').checked) p.set('aug_hflip','1');
+      if (document.getElementById('augVflip').checked) p.set('aug_vflip','1');
+      if (document.getElementById('augBright').checked) p.set('aug_bright','1');
+      var qs = p.toString();
+      var sep = base.indexOf('?') >= 0 ? '&' : '?';
+      window.location.href = qs ? base + sep + qs : base;
+    });
+  });
+})();
+</script>
+
+{# ── Media grid ── #}
+<section class="card">
+  <div class="section-head">
+    <h2>登録データ ({{ media|length }} 件)</h2>
+    <div class="inline">
+      <label><input type="checkbox" id="chkAll" onchange="toggleAll(this)"> 全選択</label>
+      <select id="bulkSplitSel">
+        <option value="">-- 一括split --</option>
+        <option value="train">train</option>
+        <option value="val">val</option>
+        <option value="test">test</option>
+        <option value="null">未割当</option>
+      </select>
+      <button onclick="bulkSetSplit()">適用</button>
+    </div>
+  </div>
+  <div class="thumb-grid">
+    {% for m in media %}
+      <article class="thumb-card" id="media-{{ m.id }}">
+        <label class="thumb-check"><input type="checkbox" class="media-chk" value="{{ m.id }}"></label>
+        {% if m.split %}
+          <span class="thumb-split badge badge-{{ m.split }}">{{ m.split }}</span>
+        {% endif %}
+        <a href="{{ url_for('annotate', pid=project.id, media_id=m.id) }}">
+          <img src="{{ url_for('thumb', stored=m.stored_name) }}"
+               alt="{{ m.original_name }}" loading="lazy">
+        </a>
+        <div class="thumb-meta">
+          <b>#{{ m.id }}</b> {{ m.original_name }}<br>
+          <small>{{ m.width }}×{{ m.height }} · ann: {{ m.ann_count }}</small>
+          {% if m.timestamp_sec is not none %}
+            <br><small>video {{ m.source_video_id }} / {{ '%.2f'|format(m.timestamp_sec) }}s</small>
+          {% endif %}
+        </div>
+        <div class="row-actions">
+          <a class="button" href="{{ url_for('annotate', pid=project.id, media_id=m.id) }}">注釈</a>
+          <button class="danger" onclick="deleteMedia({{ m.id }})">削除</button>
+        </div>
+      </article>
+    {% else %}
+      <p class="hint">まだ画像がありません。</p>
+    {% endfor %}
+  </div>
+</section>
+
+{# ── Videos ── #}
+<section class="card">
+  <h2>動画ファイル</h2>
+  <table>
+    <thead><tr><th>ID</th><th>名前</th><th>FPS</th><th>フレーム数</th><th>抽出画像</th><th></th></tr></thead>
+    <tbody>
+    {% for v in videos %}
+      <tr>
+        <td>{{ v.id }}</td><td>{{ v.original_name }}</td>
+        <td>{{ '%.2f'|format(v.fps or 0) }}</td><td>{{ v.frame_count }}</td>
+        <td>{{ v.frame_rows }}</td>
+        <td><button class="danger" onclick="deleteVideo({{ v.id }})">削除</button></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="hint">動画なし</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{# ── Jobs ── #}
+<section class="card" id="jobsSection">
+  <div class="section-head">
+    <h2>ジョブキュー</h2>
+    <button onclick="refreshJobs()">更新</button>
+  </div>
+  <table id="jobsTable">
+    <thead><tr><th>ID</th><th>種別</th><th>状態</th><th>結果</th><th>作成日時</th><th>更新日時</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.id }}</td><td>{{ j.type }}</td>
+        <td><span class="job-status job-{{ j.status }}">{{ j.status }}</span></td>
+        <td><small>{{ j.result or '' }}</small></td>
+        <td><small>{{ j.created_at[:19] }}</small></td>
+        <td><small>{{ j.updated_at[:19] }}</small></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="hint">ジョブなし</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script>
+const PROJECT_ID = {{ project.id }};
+
+// auto-rotate default color for new categories so each class starts distinct
+(() => {
+  const PALETTE = ['#ff5a00','#1976d2','#388e3c','#7b1fa2','#f57c00',
+                   '#c2185b','#0097a7','#5d4037','#303f9f','#e64a19',
+                   '#00796b','#455a64','#d32f2f','#689f38','#ffa000'];
+  const el = document.getElementById('newCatColor');
+  if (el) el.value = PALETTE[{{ categories|length }} % PALETTE.length];
+})();
+
+async function deleteMedia(id) {
+  if (!confirm('画像とアノテーションを物理削除します。')) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/media/${id}`, {method:'DELETE'});
+  if (r.ok) document.getElementById(`media-${id}`)?.remove(); else alert('削除失敗');
+}
+async function deleteVideo(id) {
+  if (!confirm('動画・抽出画像・アノテーションを削除します。')) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/videos/${id}`, {method:'DELETE'});
+  if (r.ok) location.reload(); else alert('削除失敗');
+}
+async function randomSplit() {
+  if (!confirm('全画像を train/val にランダム分割します。 (val 20%)')) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/split`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'random', val_ratio:0.2})
+  });
+  if (r.ok) location.reload(); else alert('失敗');
+}
+async function randomSplitCustom() {
+  const val = prompt('val の割合 (0.0〜1.0)', '0.2');
+  if (val === null) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/split`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'random', val_ratio: parseFloat(val)})
+  });
+  if (r.ok) location.reload(); else alert('失敗');
+}
+async function clearSplit() {
+  if (!confirm('全画像の分割割当をクリアします。')) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/split`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'clear'})
+  });
+  if (r.ok) location.reload(); else alert('失敗');
+}
+function toggleAll(cb) {
+  document.querySelectorAll('.media-chk').forEach(el => el.checked = cb.checked);
+}
+async function bulkSetSplit() {
+  const split = document.getElementById('bulkSplitSel').value;
+  if (!split) return;
+  const ids = [...document.querySelectorAll('.media-chk:checked')].map(el => Number(el.value));
+  if (!ids.length) { alert('画像を選択してください'); return; }
+  const r = await fetch(`/p/${PROJECT_ID}/api/split`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'set', media_ids: ids, split: split === 'null' ? null : split})
+  });
+  if (r.ok) location.reload(); else alert('失敗');
+}
+async function startBatchAnnotate() {
+  const modelId = Number(document.getElementById('batchModelSelect').value);
+  const conf = parseFloat(document.getElementById('batchConf').value) || 0.25;
+  if (!confirm(`モデル ID ${modelId} で全画像に自動アノテーションします。`)) return;
+  const r = await fetch(`/p/${PROJECT_ID}/api/batch_annotate`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({model_id: modelId, conf_th: conf})
+  });
+  const data = await r.json();
+  if (r.ok) { alert(`ジョブ作成: ID ${data.job_id}`); refreshJobs(); }
+  else alert(data.error || '失敗');
+}
+
+async function refreshJobs() {
+  const r = await fetch(`/p/${PROJECT_ID}/api/jobs`);
+  const data = await r.json();
+  const tbody = document.querySelector('#jobsTable tbody');
+  tbody.innerHTML = data.jobs.length === 0
+    ? '<tr><td colspan="6" class="hint">ジョブなし</td></tr>'
+    : data.jobs.map(j => `
+      <tr>
+        <td>${j.id}</td><td>${j.type}</td>
+        <td><span class="job-status job-${j.status}">${j.status}</span></td>
+        <td><small>${j.result || ''}</small></td>
+        <td><small>${j.created_at.slice(0,19)}</small></td>
+        <td><small>${j.updated_at.slice(0,19)}</small></td>
+      </tr>`).join('');
+  const hasPending = data.jobs.some(j => j.status === 'pending' || j.status === 'running');
+  if (hasPending) setTimeout(refreshJobs, 3000);
+}
+// auto-refresh if pending/running jobs exist
+if ({{ 'true' if jobs|selectattr('status','in',['pending','running'])|list else 'false' }}) {
+  setTimeout(refreshJobs, 3000);
+}
+</script>
+{% endblock %}

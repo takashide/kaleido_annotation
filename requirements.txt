@@ -1,0 +1,7 @@
+Flask>=2.2
+Flask-Login>=0.6
+Werkzeug>=2.2
+Pillow>=10.0
+numpy>=1.25
+opencv-python-headless>=4.8
+onnxruntime>=1.17

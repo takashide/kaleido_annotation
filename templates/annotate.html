@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}#{{ media.id }} {{ media.original_name }} – {{ project.name }}{% endblock %}
+{% block content %}
+
+{# ── Navigation bar ── #}
+<div class="nav-bar card">
+  <button class="nav-btn" id="btnPrev" onclick="prevMedia()" title="前の画像 (←)">&#8592;</button>
+  <input type="range" id="navSlider" min="0" value="0" step="1"
+         oninput="navigateTo(parseInt(this.value))" style="flex:1;min-width:80px">
+  <button class="nav-btn" id="btnNext" onclick="nextMedia()" title="次の画像 (→)">&#8594;</button>
+  <span id="navCounter" class="nav-counter">–</span>
+  <input type="number" id="navInput" min="1" value="1" style="width:68px"
+         onchange="navigateTo(parseInt(this.value) - 1)">
+  <span id="navInfo" class="hint" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+</div>
+
+{# ── Annotator ── #}
+<section class="annotator-layout">
+  <div class="canvas-wrap card">
+    <h2 id="mediaTitle">
+      #{{ media.id }} {{ media.original_name }}
+      {% if media.split %}<span class="badge badge-{{ media.split }}">{{ media.split }}</span>{% endif %}
+    </h2>
+    <canvas id="canvas"></canvas>
+    <p class="hint">ドラッグで矩形作成 / クラス名タグをクリックで選択・ドラッグで移動 / 端ドラッグでリサイズ / 右クリックでクラス変更 / Delete で削除 / Ctrl+C / Ctrl+V でコピー&amp;ペースト</p>
+  </div>
+
+  <aside class="side card">
+    <h2>操作</h2>
+
+    <label>クラス
+      <select id="categorySelect"></select>
+    </label>
+
+    {% if models %}
+    <label style="margin-top:8px">ONNXモデル
+      <select id="modelSelect">
+        <option value="">-- ENV変数 --</option>
+        {% for m in models %}
+          <option value="{{ m.id }}">{{ m.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+
+    <div class="inline" style="margin-top:6px">
+      <label style="font-size:13px">conf <input type="number" id="confTh" value="0.25" min="0.01" max="0.99" step="0.01" style="width:64px"></label>
+      <label style="font-size:13px">iou  <input type="number" id="iouTh"  value="0.45" min="0.01" max="0.99" step="0.01" style="width:64px"></label>
+    </div>
+
+    <div class="button-row">
+      <button onclick="saveAnnotations()">保存</button>
+      <button onclick="autoAnnotate()">ONNX自動</button>
+    </div>
+    <div class="button-row">
+      <button onclick="reloadData()">再読込</button>
+      <button class="danger" onclick="deleteThisMedia()">この画像を削除</button>
+    </div>
+
+    <hr>
+    <div id="mediaInfo" class="hint" style="font-size:12px;line-height:1.6"></div>
+
+    <hr>
+    <h3>矩形一覧</h3>
+    <div id="annList"></div>
+
+    <hr>
+    <details>
+      <summary style="cursor:pointer;font-weight:600">アノテーション履歴</summary>
+      <div id="historyList" style="margin-top:8px"><small class="hint">「更新」を押して読込</small></div>
+      <button onclick="loadHistory()" style="margin-top:6px;width:100%">履歴を更新</button>
+    </details>
+  </aside>
+</section>
+
+<div id="ctxMenu"></div>
+
+<script>
+window.MEDIA_ID   = {{ media.id }};
+window.PROJECT_ID = {{ project.id }};
+</script>
+<script src="{{ url_for('static', filename='js/annotate.js') }}"></script>
+{% endblock %}

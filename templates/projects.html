@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}プロジェクト一覧 – COCO Annotator{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="section-head">
+    <h2>プロジェクト</h2>
+    <div class="inline">
+      <button onclick="document.getElementById('newProjForm').classList.toggle('hidden')">+ 新規作成</button>
+      <button onclick="document.getElementById('importZipForm').classList.toggle('hidden')">ZIP からインポート</button>
+      <button onclick="document.getElementById('importBackupForm').classList.toggle('hidden')">CVATバックアップから復元</button>
+    </div>
+  </div>
+  <form id="newProjForm" class="inline hidden" method="post" action="{{ url_for('create_project') }}" style="margin-top:12px">
+    <input name="name" placeholder="プロジェクト名" required>
+    <input name="description" placeholder="説明（任意）">
+    <button type="submit">作成</button>
+  </form>
+  <form id="importZipForm" class="hidden" method="post" action="{{ url_for('import_zip_new') }}"
+        enctype="multipart/form-data" style="margin-top:12px"
+        onsubmit="this.querySelector('button[type=submit]').textContent='インポート中…'; this.querySelector('button[type=submit]').disabled=true;">
+    <div class="inline" style="flex-wrap:wrap;gap:10px">
+      <input name="name" placeholder="プロジェクト名" required style="min-width:180px">
+      <input name="description" placeholder="説明（任意）" style="min-width:180px">
+      <input type="file" name="zipfile" accept=".zip" required>
+      <button type="submit">インポート</button>
+    </div>
+    <p class="hint" style="margin-top:6px">
+      CVAT / COCO 形式の ZIP（annotations/*.json + images/）から新規プロジェクトを作成します。
+    </p>
+  </form>
+  <form id="importBackupForm" class="hidden" method="post" action="{{ url_for('import_cvat_backup_new') }}"
+        enctype="multipart/form-data" style="margin-top:12px"
+        onsubmit="this.querySelector('button[type=submit]').textContent='復元中…'; this.querySelector('button[type=submit]').disabled=true;">
+    <div class="inline" style="flex-wrap:wrap;gap:10px">
+      <input name="name" placeholder="プロジェクト名（空欄でtask.json内の名前を使用）" style="min-width:240px">
+      <input type="file" name="zipfile" accept=".zip" required>
+      <button type="submit">復元</button>
+    </div>
+    <p class="hint" style="margin-top:6px">
+      CVAT タスクバックアップ ZIP（task.json + annotations.json + data/）を新規プロジェクトとして取り込みます。
+    </p>
+  </form>
+</section>
+
+<section class="card">
+  {% if projects %}
+  <table>
+    <thead>
+      <tr><th>名前</th><th>説明</th><th>画像数</th><th>アノテーション数</th><th>作成日</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for p in projects %}
+      <tr>
+        <td><a href="{{ url_for('project_index', pid=p.id) }}"><b>{{ p.name }}</b></a></td>
+        <td>{{ p.description }}</td>
+        <td>{{ p.media_count }}</td>
+        <td>{{ p.ann_count }}</td>
+        <td><small>{{ p.created_at[:10] }}</small></td>
+        <td>
+          <a class="button" href="{{ url_for('project_index', pid=p.id) }}">開く</a>
+          <form method="post" action="{{ url_for('delete_project', pid=p.id) }}" style="display:inline"
+                onsubmit="return confirm('プロジェクト「{{ p.name }}」と全データを削除します。戻せません。')">
+            <button class="danger" type="submit">削除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="hint">プロジェクトがありません。上のボタンから作成してください。</p>
+  {% endif %}
+</section>
+<script>
+</script>
+{% endblock %}
